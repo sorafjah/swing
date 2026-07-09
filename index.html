@@ -30,6 +30,12 @@
     padding:6px 14px; box-shadow:0 3px 8px rgba(0,0,0,.3); }
   #btnBack:active { transform:scale(.94); }
 
+  #btnView { position:fixed; top:calc(env(safe-area-inset-top,0px) + 10px); left:12px; z-index:11;
+    display:none; min-width:64px; min-height:48px; border:none; border-radius:14px;
+    background:rgba(255,255,255,.85); color:#1a2b55; font-family:inherit; font-size:15px; font-weight:700;
+    padding:6px 12px; box-shadow:0 3px 8px rgba(0,0,0,.3); white-space:nowrap; }
+  #btnView:active { transform:scale(.94); }
+
   /* ---------- 空中制御ボタン ---------- */
   .steerBtn { position:fixed; bottom:calc(env(safe-area-inset-bottom,0px) + 18px); z-index:11;
     width:88px; height:88px; border-radius:50%; border:3px solid rgba(255,255,255,.55);
@@ -89,6 +95,7 @@
 
 <div id="hud"><div id="hudCard"><div id="hudMain">0:00.0</div><div id="hudSub"></div></div></div>
 <button id="btnBack">もどる</button>
+<button id="btnView">👁 一人称</button>
 <div class="steerBtn" id="btnL">←</div>
 <div class="steerBtn" id="btnR">→</div>
 <div id="reticle"></div>
@@ -266,8 +273,8 @@ const sun=new THREE.DirectionalLight(0xffffff,1.4); sun.position.set(80,140,60);
 
 const world=new CANNON.World({gravity:new CANNON.Vec3(0,-18,0)});
 world.broadphase=new CANNON.SAPBroadphase(world);
-world.defaultContactMaterial.friction=0.15;
-world.defaultContactMaterial.restitution=0.25;
+world.defaultContactMaterial.friction=0.01;
+world.defaultContactMaterial.restitution=0.18;
 
 // 地面
 const groundBody=new CANNON.Body({mass:0,shape:new CANNON.Plane()});
@@ -285,21 +292,52 @@ world.addBody(playerBody);
 
 const player=new THREE.Group();
 {
-  const body=new THREE.Mesh(new THREE.SphereGeometry(P_RADIUS,20,16),
-    new THREE.MeshLambertMaterial({color:0xff7043}));
-  body.scale.y=1.15; player.add(body);
+  const bodyMat=new THREE.MeshLambertMaterial({color:0xff7043});
+  const body=new THREE.Mesh(new THREE.SphereGeometry(P_RADIUS,20,16),bodyMat);
+  body.scale.y=1.05; player.add(body);
   const eyeG=new THREE.SphereGeometry(0.13,10,8);
   const eyeM=new THREE.MeshBasicMaterial({color:0xffffff});
   const pupM=new THREE.MeshBasicMaterial({color:0x222233});
   for(const sx of [-0.2,0.2]){
-    const e=new THREE.Mesh(eyeG,eyeM); e.position.set(sx,0.18,-0.45); player.add(e);
+    const e=new THREE.Mesh(eyeG,eyeM); e.position.set(sx,0.2,-0.44); player.add(e);
     const p=new THREE.Mesh(new THREE.SphereGeometry(0.06,8,6),pupM);
-    p.position.set(sx,0.18,-0.56); player.add(p);
+    p.position.set(sx,0.2,-0.55); player.add(p);
   }
   const band=new THREE.Mesh(new THREE.TorusGeometry(0.5,0.08,8,20),
     new THREE.MeshLambertMaterial({color:0xffe259}));
   band.rotation.x=Math.PI/2; band.position.y=0.32; player.add(band);
+
+  // くちばし（まえ）
+  const beakMat=new THREE.MeshLambertMaterial({color:0xffb238});
+  const beak=new THREE.Mesh(new THREE.ConeGeometry(0.16,0.32,10),beakMat);
+  beak.rotation.x=-Math.PI/2; beak.position.set(0,0.03,-0.62); player.add(beak);
+
+  // とさか（あたまのうしろに3枚）
+  const crestMat=new THREE.MeshLambertMaterial({color:0xff5252});
+  const crestPos=[[-0.16,0.05,0.16],[0,0.09,0.2],[0.16,0.05,0.16]];
+  for(const [cx,cy,cz] of crestPos){
+    const c=new THREE.Mesh(new THREE.ConeGeometry(0.1,0.32,8),crestMat);
+    c.position.set(cx,0.55+cy,cz*0.6);
+    c.rotation.x=-0.55; c.rotation.z=cx*-0.9;
+    player.add(c);
+  }
+
+  // しっぽ（うしろ側、ふわっと上に反った羽根）
+  const tail=new THREE.Group();
+  const segMat=new THREE.MeshLambertMaterial({color:0xff7043});
+  const segCount=4;
+  for(let i=0;i<segCount;i++){
+    const t=i/(segCount-1);
+    const r=lerpNum(0.18,0.07,t);
+    const seg=new THREE.Mesh(new THREE.SphereGeometry(r,10,8),i===segCount-1?
+      new THREE.MeshLambertMaterial({color:0xffe259}):segMat);
+    const ang=t*1.1;
+    seg.position.set(0, 0.15+Math.sin(ang)*0.55, 0.42+Math.cos(ang)*0.1+t*0.32);
+    tail.add(seg);
+  }
+  player.add(tail);
 }
+function lerpNum(a,b,t){ return a+(b-a)*t; }
 scene.add(player);
 
 // 糸（ロープ）
@@ -554,12 +592,13 @@ function loadStage(mode,stageIdx){
 const S={ state:'title', mode:'ta', stageIdx:0,
   time:0, ringIdx:0, orbCount:0, timeLimit:90,
   attached:false, holding:false, constraint:null, restLen:0,
-  steer:0, faceDir:new THREE.Vector3(0,0,-1),
-  fov:64, roll:0, missT:0, retryT:0, lastCP:new THREE.Vector3() };
+  steer:0, faceDir:new THREE.Vector3(0,0,-1), camMode:'tps',
+  fov:64, roll:0, bodyLean:0, missT:0, retryT:0, lastCP:new THREE.Vector3() };
 
 const el={
   hud:document.getElementById('hud'), hudMain:document.getElementById('hudMain'),
   hudSub:document.getElementById('hudSub'), btnBack:document.getElementById('btnBack'),
+  btnView:document.getElementById('btnView'),
   btnL:document.getElementById('btnL'), btnR:document.getElementById('btnR'),
   reticle:document.getElementById('reticle'), marker:document.getElementById('marker'),
   missMsg:document.getElementById('missMsg'),
@@ -574,6 +613,7 @@ function showScreen(name){
   const playing=!name||name==='scrCount';
   el.hud.style.display=(S.state==='play'||S.state==='count')?'flex':'none';
   el.btnBack.style.display=(S.state==='play')?'block':'none';
+  el.btnView.style.display=(S.state==='play')?'block':'none';
   el.btnL.style.display=el.btnR.style.display=(S.state==='play')?'flex':'none';
   el.reticle.style.display=(S.state==='play')?'block':'none';
   if(!playing){ el.marker.style.display='none'; }
@@ -641,11 +681,12 @@ function finishGame(cleared){
 /* =========================================================
    糸（スイング）システム
 ========================================================= */
-const tmpV1=new THREE.Vector3(), tmpV2=new THREE.Vector3(), tmpV3=new THREE.Vector3();
+const tmpV1=new THREE.Vector3(), tmpV2=new THREE.Vector3(), tmpV3=new THREE.Vector3(), tmpV4=new THREE.Vector3();
 
 function pickAnchor(){
-  // 照準方向：カメラ前方＋速度方向のブレンド、上向きに補正
-  camera.getWorldDirection(tmpV1);
+  // 照準方向：俯瞰時はキャラの向き、それ以外はカメラ前方＋速度方向のブレンド
+  if(S.camMode==='top') tmpV1.copy(S.faceDir);
+  else camera.getWorldDirection(tmpV1);
   const v=playerBody.velocity, speed=v.length();
   if(speed>4){ tmpV2.set(v.x,v.y,v.z).normalize(); tmpV1.lerp(tmpV2,0.35); }
   tmpV1.y=Math.max(tmpV1.y,0.18); tmpV1.normalize();
@@ -674,6 +715,12 @@ function attachRope(anchor){
   world.addConstraint(S.constraint);
   S.attached=true;
   ropeLine.visible=true;
+  // 地面近くで発射しても確実に浮き上がれるよう、アンカー方向への引き上げを加える
+  const dir=new CANNON.Vec3(anchor.x-playerBody.position.x,anchor.y-playerBody.position.y,anchor.z-playerBody.position.z);
+  const len=dir.length()||1; dir.scale(1/len,dir);
+  playerBody.velocity.x+=dir.x*5;
+  playerBody.velocity.y+=Math.max(dir.y,0.35)*6;
+  playerBody.velocity.z+=dir.z*5;
   sfx.hit();
 }
 function releaseRope(boost){
@@ -738,6 +785,19 @@ el.btnBack.addEventListener('pointerdown',e=>{
   sfx.count();
 });
 
+function updateViewButtonLabel(){
+  const next={tps:'🦅 俯瞰',top:'👁 一人称',fps:'🎥 三人称'};
+  el.btnView.textContent=next[S.camMode];
+}
+updateViewButtonLabel();
+el.btnView.addEventListener('pointerdown',e=>{
+  e.preventDefault(); e.stopPropagation();
+  if(S.state!=='play') return;
+  S.camMode=(S.camMode==='tps')?'top':(S.camMode==='top')?'fps':'tps';
+  updateViewButtonLabel();
+  sfx.count();
+});
+
 document.addEventListener('gesturestart',e=>e.preventDefault());
 document.addEventListener('dblclick',e=>e.preventDefault());
 
@@ -770,30 +830,72 @@ let lastHudText='';
 function updateCamera(dt){
   const pp=player.position, v=playerBody.velocity;
   const speed=Math.hypot(v.x,v.y,v.z);
-  // 進行方向（水平）をなめらかに追従
-  if(Math.hypot(v.x,v.z)>2.5){
+  // 向き：ヒモにつながっている間はアンカー方向へ引っぱられるように、
+  // 自由飛行中は速度方向へなめらかに追従
+  if(S.attached){
+    tmpV1.set(anchorBody.position.x-pp.x,0,anchorBody.position.z-pp.z);
+    if(tmpV1.lengthSq()>0.05){
+      tmpV1.normalize();
+      S.faceDir.lerp(tmpV1,1-Math.exp(-2.6*dt)).normalize();
+    }
+  }else if(Math.hypot(v.x,v.z)>2.5){
     tmpV1.set(v.x,0,v.z).normalize();
     S.faceDir.lerp(tmpV1,1-Math.exp(-3.5*dt)).normalize();
   }
-  const dist=8.5, height=3.4;
-  tmpV2.copy(pp).addScaledVector(S.faceDir,-dist); tmpV2.y+=height;
+  tmpV4.set(-S.faceDir.z,0,S.faceDir.x);   // 右方向
   const k=(S.state==='play')?1-Math.exp(-5*dt):1-Math.exp(-1.2*dt);
-  camPos.lerp(tmpV2,k);
-  camera.position.copy(camPos);
-  // FOV：速度でひろがる
-  const tFov=62+clamp(speed,0,32)/32*22;
-  S.fov=lerp(S.fov,tFov,1-Math.exp(-4*dt));
+  const fps=(S.state==='play'&&S.camMode==='fps');
+  const top=(S.state==='play'&&S.camMode==='top');
+
+  if(fps){
+    // ---- 一人称：頭の位置から進行方向を見る ----
+    tmpV2.copy(pp).addScaledVector(S.faceDir,0.15); tmpV2.y+=0.4;
+    camPos.lerp(tmpV2,1-Math.exp(-9*dt));
+    camera.position.copy(camPos);
+    const tFov=68+clamp(speed,0,32)/32*20;
+    S.fov=lerp(S.fov,tFov,1-Math.exp(-4*dt));
+  }else if(top){
+    // ---- 俯瞰：高く後方から見下ろす ----
+    const dist=9, height=15.5;
+    tmpV2.copy(pp).addScaledVector(S.faceDir,-dist); tmpV2.y+=height;
+    camPos.lerp(tmpV2,k);
+    camera.position.copy(camPos);
+    const tFov=58+clamp(speed,0,32)/32*14;
+    S.fov=lerp(S.fov,tFov,1-Math.exp(-4*dt));
+  }else{
+    // ---- 三人称：斜め後方（ナナメ肩越し）から追従 ----
+    const dist=8.5, height=3.4, side=2.7;
+    tmpV2.copy(pp).addScaledVector(S.faceDir,-dist).addScaledVector(tmpV4,side);
+    tmpV2.y+=height;
+    camPos.lerp(tmpV2,k);
+    camera.position.copy(camPos);
+    const tFov=62+clamp(speed,0,32)/32*22;
+    S.fov=lerp(S.fov,tFov,1-Math.exp(-4*dt));
+  }
   if(Math.abs(camera.fov-S.fov)>0.05){ camera.fov=S.fov; camera.updateProjectionMatrix(); }
-  // ロール：横方向速度で傾く
-  tmpV3.set(-S.faceDir.z,0,S.faceDir.x);   // 右方向
-  const lat=v.x*tmpV3.x+v.z*tmpV3.z;
-  const tRoll=clamp(-lat*0.014,-0.32,0.32);
+
+  // ロール：横方向速度で傾く（一人称は酔い防止でひかえめ、俯瞰は傾けない）
+  const lat=v.x*tmpV4.x+v.z*tmpV4.z;
+  let tRoll=clamp(-lat*0.014,-0.32,0.32);
+  if(fps) tRoll*=0.4;
+  if(top) tRoll=0;
   S.roll=lerp(S.roll,tRoll,1-Math.exp(-4*dt));
-  tmpV1.copy(pp).sub(camera.position).normalize();
-  tmpV2.set(0,1,0).applyAxisAngle(tmpV1,S.roll);
-  camera.up.copy(tmpV2);
-  tmpV3.copy(pp).addScaledVector(new THREE.Vector3(v.x,v.y,v.z),0.08);
-  camera.lookAt(tmpV3);
+
+  if(fps){
+    tmpV1.copy(S.faceDir);
+    const pitch=clamp(v.y*0.018,-0.3,0.3);
+    tmpV1.y+=pitch; tmpV1.normalize();
+    tmpV2.set(0,1,0).applyAxisAngle(tmpV4,-S.roll*0.3);
+    camera.up.copy(tmpV2);
+    tmpV3.copy(camera.position).add(tmpV1);
+    camera.lookAt(tmpV3);
+  }else{
+    tmpV1.copy(pp).sub(camera.position).normalize();
+    tmpV2.set(0,1,0).applyAxisAngle(tmpV1,S.roll);
+    camera.up.copy(tmpV2);
+    tmpV3.copy(pp).addScaledVector(new THREE.Vector3(v.x,v.y,v.z),0.08);
+    camera.lookAt(tmpV3);
+  }
 }
 
 function updateMarker(){
@@ -901,9 +1003,20 @@ function animate(){
 
     // ---- 見た目の同期 ----
     player.position.copy(playerBody.position);
-    // キャラの向き：進行方向＋スイング中は少し前傾
+    player.visible=!(S.state==='play'&&S.camMode==='fps');
+    // キャラの向き：進行方向を向く（顔は画面奥／カメラと反対側）
     tmpV1.copy(player.position).add(S.faceDir);
     player.lookAt(tmpV1);
+    player.rotateY(Math.PI);
+    // スイング中はヒモに引っぱられて体も少し傾く
+    {
+      const vv=playerBody.velocity;
+      tmpV4.set(-S.faceDir.z,0,S.faceDir.x);
+      const lat=vv.x*tmpV4.x+vv.z*tmpV4.z;
+      const targetLean=S.attached?clamp(lat*0.045,-0.55,0.55):0;
+      S.bodyLean=lerp(S.bodyLean,targetLean,1-Math.exp(-6*dt));
+      player.rotateZ(S.bodyLean);
+    }
     if(S.attached){
       const pos=ropeGeom.attributes.position.array;
       pos[0]=player.position.x; pos[1]=player.position.y+0.3; pos[2]=player.position.z;
@@ -952,7 +1065,7 @@ showScreen('scrTitle');
 animate();
 
 // ヘッドレステスト用フック
-window.__game={S,playerBody,get rings(){return rings;},get orbs(){return orbs;},startGame,tryAttach,releaseRope,pickAnchor,anchorsRef:()=>anchors};
+window.__game={S,playerBody,player,camera,anchorBody,get rings(){return rings;},get orbs(){return orbs;},startGame,tryAttach,releaseRope,pickAnchor,anchorsRef:()=>anchors};
 </script>
 </body>
 </html>

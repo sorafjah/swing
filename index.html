@@ -56,6 +56,12 @@
   #missMsg { position:fixed; left:50%; top:38%; transform:translateX(-50%); z-index:9;
     background:rgba(30,30,50,.75); color:#ffb3b3; font-size:20px; font-weight:700;
     padding:8px 18px; border-radius:14px; display:none; pointer-events:none; }
+  #popup { position:fixed; left:50%; top:28%; transform:translateX(-50%) scale(1); z-index:9;
+    background:rgba(255,140,40,.9); color:#fff; font-size:24px; font-weight:700;
+    padding:10px 24px; border-radius:18px; display:none; pointer-events:none;
+    box-shadow:0 4px 16px rgba(0,0,0,.35); white-space:nowrap;
+    animation:pop .25s ease-out; }
+  @keyframes pop { 0%{transform:translateX(-50%) scale(.6);opacity:0} 100%{transform:translateX(-50%) scale(1);opacity:1} }
 
   /* ---------- 画面オーバーレイ ---------- */
   .screen { position:fixed; inset:0; z-index:20; display:none;
@@ -101,12 +107,13 @@
 <div id="reticle"></div>
 <div id="marker"></div>
 <div id="missMsg">とどかない…</div>
+<div id="popup"></div>
 
 <!-- タイトル -->
 <div class="screen show" id="scrTitle">
   <div class="card">
     <h1><span class="sub">SWING ACTION</span>びゅんびゅんスイング！</h1>
-    <button class="bigBtn c-blue" id="btnModeTA">🏁 タイムアタック<small>リングをじゅんばんに くぐろう</small></button>
+    <button class="bigBtn c-blue" id="btnModeTA">🏁 タイムアタック<small>ひかる浮島を じゅんばんに とおろう</small></button>
     <button class="bigBtn c-orange" id="btnModeCO">✨ たまあつめ<small>90びょうで ひかるたまを あつめよう</small></button>
     <div class="howto">
       <b>【あそびかた】</b><br>
@@ -121,9 +128,9 @@
 <div class="screen" id="scrStage">
   <div class="card">
     <h2>ステージをえらぼう</h2>
-    <button class="bigBtn c-blue"   data-stage="0">ステージ1 まちなか<small>まっすぐコース・リング7こ</small></button>
-    <button class="bigBtn c-green"  data-stage="1">ステージ2 ビルのたに<small>まがりみちコース・リング10こ</small></button>
-    <button class="bigBtn c-orange" data-stage="2">ステージ3 けいこく<small>たかさがかわるコース・リング10こ</small></button>
+    <button class="bigBtn c-blue"   data-stage="0">ステージ1 まちなか<small>まっすぐコース・浮島7こ</small></button>
+    <button class="bigBtn c-green"  data-stage="1">ステージ2 ビルのたに<small>まがりみちコース・浮島10こ</small></button>
+    <button class="bigBtn c-orange" data-stage="2">ステージ3 けいこく<small>たかさがかわるコース・浮島10こ</small></button>
     <button class="bigBtn c-gray" id="btnStageBack">タイトルへもどる</button>
   </div>
 </div>
@@ -224,7 +231,9 @@ const sfx={
   count(){ tone(660,0.12,'square',0.22); },
   go(){ tone(880,0.28,'square',0.26); tone(1320,0.3,'square',0.2,AC?AC.currentTime+0.06:0); },
   fanfare(){ if(!AC)return; const t=AC.currentTime; [72,76,79,84].forEach((m,i)=>tone(midiHz(m),0.32,'triangle',0.26,t+i*0.13)); tone(midiHz(84),0.7,'triangle',0.24,t+0.55); },
-  timeup(){ if(!AC)return; const t=AC.currentTime; [79,76,72].forEach((m,i)=>tone(midiHz(m),0.3,'triangle',0.24,t+i*0.16)); }
+  timeup(){ if(!AC)return; const t=AC.currentTime; [79,76,72].forEach((m,i)=>tone(midiHz(m),0.3,'triangle',0.24,t+i*0.16)); },
+  combo(n){ if(!AC)return; const t=AC.currentTime; const base=72+Math.min(n,8)*2;
+    [0,4,7].forEach((s,i)=>tone(midiHz(base+s),0.14,'square',0.18,t+i*0.06)); }
 };
 
 // ---- BGM：かるいチップチューンのループ ----
@@ -289,6 +298,13 @@ const playerBody=new CANNON.Body({
   linearDamping:0.015, angularDamping:0.95
 });
 world.addBody(playerBody);
+// 地面にふれたらコンボはリセット（屋上や浮島はセーフ）
+playerBody.addEventListener('collide',e=>{
+  if(e.body===groundBody&&S.state==='play'&&S.combo>0){
+    S.combo=0;
+    showPopup('コンボリセット…');
+  }
+});
 
 const player=new THREE.Group();
 {
@@ -307,19 +323,18 @@ const player=new THREE.Group();
     new THREE.MeshLambertMaterial({color:0xffe259}));
   band.rotation.x=Math.PI/2; band.position.y=0.32; player.add(band);
 
-  // くちばし（まえ）
-  const beakMat=new THREE.MeshLambertMaterial({color:0xffb238});
-  const beak=new THREE.Mesh(new THREE.ConeGeometry(0.16,0.32,10),beakMat);
-  beak.rotation.x=-Math.PI/2; beak.position.set(0,0.03,-0.62); player.add(beak);
-
-  // とさか（あたまのうしろに3枚）
-  const crestMat=new THREE.MeshLambertMaterial({color:0xff5252});
-  const crestPos=[[-0.16,0.05,0.16],[0,0.09,0.2],[0.16,0.05,0.16]];
-  for(const [cx,cy,cz] of crestPos){
-    const c=new THREE.Mesh(new THREE.ConeGeometry(0.1,0.32,8),crestMat);
-    c.position.set(cx,0.55+cy,cz*0.6);
-    c.rotation.x=-0.55; c.rotation.z=cx*-0.9;
-    player.add(c);
+  // 猫耳（あたまの上、まえよりに少し外向き）
+  const earMat=new THREE.MeshLambertMaterial({color:0xff8a5c});
+  for(const sx of [-1,1]){
+    const ear=new THREE.Mesh(new THREE.ConeGeometry(0.22,0.42,10),earMat);
+    ear.position.set(sx*0.34,0.62,-0.12);
+    ear.rotation.z=sx*0.45; ear.rotation.x=-0.25;
+    player.add(ear);
+    const inner=new THREE.Mesh(new THREE.ConeGeometry(0.12,0.26,10),
+      new THREE.MeshLambertMaterial({color:0xffc9a8}));
+    inner.position.copy(ear.position); inner.position.z+=0.05;
+    inner.rotation.copy(ear.rotation); inner.scale.set(0.9,0.85,0.9);
+    player.add(inner);
   }
 
   // しっぽ（うしろ側、ふわっと上に反った羽根）
@@ -521,19 +536,28 @@ function buildStartPad(){
 
 function buildRings(pathPts){
   rings=[];
+  const islandMat=new THREE.MeshLambertMaterial({color:0x8a6a4a});
+  const topMat=new THREE.MeshLambertMaterial({color:0x7fd858});
   for(const p of pathPts){
-    const mesh=new THREE.Mesh(new THREE.TorusGeometry(3.4,0.4,10,28),
+    const group=new THREE.Group(); group.position.copy(p); stageGroup.add(group);
+    // 浮島（岩の台＋草の座布団）
+    const island=new THREE.Mesh(new THREE.CylinderGeometry(2.3,2.6,1.1,16),islandMat);
+    island.position.y=-0.7; group.add(island);
+    const top=new THREE.Mesh(new THREE.CylinderGeometry(2.35,2.35,0.3,16),topMat);
+    top.position.y=-0.1; group.add(top);
+    // 通過の目印リング（色が変わる）
+    const mesh=new THREE.Mesh(new THREE.TorusGeometry(2.9,0.3,10,26),
       new THREE.MeshBasicMaterial({color:0xffe259}));
-    mesh.position.copy(p); stageGroup.add(mesh);
+    mesh.rotation.x=Math.PI/2; mesh.position.y=0.5; group.add(mesh);
     // 目印ビーコン（光の柱）
     const beacon=new THREE.Mesh(new THREE.CylinderGeometry(0.6,0.6,300,8,1,true),
       new THREE.MeshBasicMaterial({color:0xffe259,transparent:true,opacity:0.25,
         blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide}));
-    beacon.position.set(p.x,150,p.z); stageGroup.add(beacon);
+    beacon.position.set(0,150,0); group.add(beacon);
     const glow=new THREE.Sprite(new THREE.SpriteMaterial({map:glowTex,color:0xffe259,
       transparent:true,opacity:0.85,blending:THREE.AdditiveBlending,depthWrite:false}));
-    glow.scale.set(11,11,1); glow.position.copy(p); stageGroup.add(glow);
-    rings.push({center:p.clone(),mesh,beacon,glow,passed:false});
+    glow.scale.set(13,13,1); group.add(glow);
+    rings.push({center:p.clone(),mesh,beacon,glow,group,passed:false});
   }
   updateRingColors(0);
 }
@@ -593,7 +617,9 @@ const S={ state:'title', mode:'ta', stageIdx:0,
   time:0, ringIdx:0, orbCount:0, timeLimit:90,
   attached:false, holding:false, constraint:null, restLen:0,
   steer:0, faceDir:new THREE.Vector3(0,0,-1), camMode:'tps',
-  fov:64, roll:0, bodyLean:0, missT:0, retryT:0, lastCP:new THREE.Vector3() };
+  fov:64, roll:0, bodyLean:0, missT:0, retryT:0, lastCP:new THREE.Vector3(),
+  spinning:false, spinT:0, spinDur:0, spinTotal:0,
+  combo:0, comboMax:0 };
 
 const el={
   hud:document.getElementById('hud'), hudMain:document.getElementById('hudMain'),
@@ -602,6 +628,7 @@ const el={
   btnL:document.getElementById('btnL'), btnR:document.getElementById('btnR'),
   reticle:document.getElementById('reticle'), marker:document.getElementById('marker'),
   missMsg:document.getElementById('missMsg'),
+  popup:document.getElementById('popup'),
   scrTitle:document.getElementById('scrTitle'), scrStage:document.getElementById('scrStage'),
   scrCount:document.getElementById('scrCount'), countNum:document.getElementById('countNum'),
   scrResult:document.getElementById('scrResult'), resTitle:document.getElementById('resTitle'),
@@ -619,19 +646,31 @@ function showScreen(name){
   if(!playing){ el.marker.style.display='none'; }
 }
 
+let popupTimer=null;
+function showPopup(text){
+  el.popup.textContent=text;
+  el.popup.style.display='none';
+  void el.popup.offsetWidth;              // アニメーション再発火
+  el.popup.style.display='block';
+  if(popupTimer) clearTimeout(popupTimer);
+  popupTimer=setTimeout(()=>{ el.popup.style.display='none'; },1100);
+}
+
 function resetPlayer(pos){
   releaseRope();
   playerBody.position.set(pos.x,pos.y,pos.z);
   playerBody.velocity.set(0,0,0);
   playerBody.angularVelocity.set(0,0,0);
   S.faceDir.set(0,0,-1);
+  S.spinning=false; S.spinT=0;
+  S.combo=0;
 }
 
 function startGame(mode,stageIdx){
   S.mode=mode; S.stageIdx=stageIdx;
   loadStage(mode,stageIdx);
   S.time=(mode==='ta')?0:S.timeLimit;
-  S.ringIdx=0; S.orbCount=0;
+  S.ringIdx=0; S.orbCount=0; S.combo=0; S.comboMax=0;
   S.lastCP.copy(startPos);
   resetPlayer(startPos);
   S.state='count'; showScreen('scrCount');
@@ -649,7 +688,8 @@ function startGame(mode,stageIdx){
 
 function finishGame(cleared){
   S.state='result'; releaseRope();
-  el.marker.style.display='none'; el.missMsg.style.display='none';
+  el.marker.style.display='none'; el.missMsg.style.display='none'; el.popup.style.display='none';
+  const comboLine=S.comboMax>=2?'<br>🔥さいだいコンボ x'+S.comboMax:'';
   if(S.mode==='ta'){
     el.resTitle.textContent='🏁 クリア！';
     el.resScore.textContent=fmtTime(S.time);
@@ -657,9 +697,9 @@ function finishGame(cleared){
     const best=parseFloat(store.get(key)||'0');
     if(!best||S.time<best){
       store.set(key,S.time);
-      el.resBest.innerHTML='<span class="newRec">★ しんきろく！ ★</span>';
+      el.resBest.innerHTML='<span class="newRec">★ しんきろく！ ★</span>'+comboLine;
     }else{
-      el.resBest.textContent='ベストタイム：'+fmtTime(best);
+      el.resBest.innerHTML='ベストタイム：'+fmtTime(best)+comboLine;
     }
     sfx.fanfare();
   }else{
@@ -669,9 +709,9 @@ function finishGame(cleared){
     const best=parseInt(store.get(key)||'0',10);
     if(S.orbCount>best){
       store.set(key,S.orbCount);
-      el.resBest.innerHTML='<span class="newRec">★ しんきろく！ ★</span>';
+      el.resBest.innerHTML='<span class="newRec">★ しんきろく！ ★</span>'+comboLine;
     }else{
-      el.resBest.textContent='ベスト：'+best+' こ';
+      el.resBest.innerHTML='ベスト：'+best+' こ'+comboLine;
     }
     if(S.orbCount>0) sfx.fanfare(); else sfx.timeup();
   }
@@ -715,6 +755,7 @@ function attachRope(anchor){
   world.addConstraint(S.constraint);
   S.attached=true;
   ropeLine.visible=true;
+  S.spinning=false; S.spinT=0;             // 新しく糸をつかんだら回転は止める
   // 地面近くで発射しても確実に浮き上がれるよう、アンカー方向への引き上げを加える
   const dir=new CANNON.Vec3(anchor.x-playerBody.position.x,anchor.y-playerBody.position.y,anchor.z-playerBody.position.z);
   const len=dir.length()||1; dir.scale(1/len,dir);
@@ -735,6 +776,10 @@ function releaseRope(boost){
       if(m>38) v.scale(38/m,v);
     }
     sfx.release();
+    // 指をはなして糸が消えたら、くるっと1〜3回転する演出
+    const flips=clamp(Math.round(sp/13),1,3);
+    S.spinning=true; S.spinT=0; S.spinDur=0.55+flips*0.18;
+    S.spinTotal=flips*Math.PI*2*(Math.random()<0.5?1:-1);
   }
   S.attached=false;
   ropeLine.visible=false;
@@ -911,15 +956,16 @@ function updateMarker(){
 
 function updateHud(){
   let main='',sub='';
+  const comboTxt=S.combo>=2?'　🔥コンボx'+S.combo:'';
   if(S.mode==='ta'){
     main=fmtTime(S.time);
     if(S.ringIdx<rings.length){
       const d=Math.round(player.position.distanceTo(rings[S.ringIdx].center));
-      sub='リング '+S.ringIdx+' / '+rings.length+'　つぎまで '+d+'m';
+      sub='浮島 '+S.ringIdx+' / '+rings.length+'　つぎまで '+d+'m'+comboTxt;
     }
   }else{
     main='✨ '+S.orbCount+' こ';
-    sub='のこり '+Math.ceil(S.time)+' びょう';
+    sub='のこり '+Math.ceil(S.time)+' びょう'+comboTxt;
   }
   const t=main+'|'+sub;
   if(t!==lastHudText){ lastHudText=t; el.hudMain.textContent=main; el.hudSub.textContent=sub; }
@@ -973,8 +1019,15 @@ function animate(){
       if(S.mode==='ta'){
         S.time+=dt;
         const ring=rings[S.ringIdx];
-        if(ring&&player.position.distanceTo(ring.center)<3.8){
+        if(ring&&player.position.distanceTo(ring.center)<6.0){
           ring.passed=true; S.ringIdx++; S.lastCP.copy(ring.center); sfx.ring();
+          S.combo++; S.comboMax=Math.max(S.comboMax,S.combo);
+          if(S.combo>=2){
+            const bonus=0.5*(S.combo-1);
+            S.time=Math.max(0,S.time-bonus);
+            showPopup('🔥コンボ x'+S.combo+'！ -'+bonus.toFixed(1)+'びょう');
+            sfx.combo(S.combo);
+          }
           updateRingColors(S.ringIdx);
           if(S.ringIdx>=rings.length) finishGame(true);
         }
@@ -983,12 +1036,19 @@ function animate(){
         for(const o of orbs){
           if(!o.alive) continue;
           const d=player.position.distanceTo(o.pos);
-          if(d<6){ // マグネット
-            tmpV1.copy(player.position).sub(o.pos).multiplyScalar(clamp(10*dt,0,1)*(d<3?2:1));
+          if(d<9){ // マグネット
+            tmpV1.copy(player.position).sub(o.pos).multiplyScalar(clamp(10*dt,0,1)*(d<4?2:1));
             o.pos.add(tmpV1); o.mesh.position.copy(o.pos); o.glow.position.copy(o.pos);
           }
-          if(d<2.3){ o.alive=false; o.mesh.visible=false; o.glow.visible=false;
-            S.orbCount++; sfx.orb(S.orbCount); }
+          if(d<3.5){ o.alive=false; o.mesh.visible=false; o.glow.visible=false;
+            S.orbCount++; sfx.orb(S.orbCount);
+            S.combo++; S.comboMax=Math.max(S.comboMax,S.combo);
+            if(S.combo>=2){
+              S.time=Math.min(S.time+1,99);
+              showPopup('🔥コンボ x'+S.combo+'！ +1びょう');
+              sfx.combo(S.combo);
+            }
+          }
         }
         if(S.time<=0){ S.time=0; finishGame(false); }
       }
@@ -1017,6 +1077,14 @@ function animate(){
       S.bodyLean=lerp(S.bodyLean,targetLean,1-Math.exp(-6*dt));
       player.rotateZ(S.bodyLean);
     }
+    // 糸をはなした直後：くるっと回転（イーズアウトでちょうど整数回転して自然に止まる）
+    if(S.spinning){
+      S.spinT+=dt;
+      const p=clamp(S.spinT/S.spinDur,0,1);
+      const eased=1-Math.pow(1-p,3);
+      player.rotateX(S.spinTotal*eased);
+      if(p>=1) S.spinning=false;
+    }
     if(S.attached){
       const pos=ropeGeom.attributes.position.array;
       pos[0]=player.position.x; pos[1]=player.position.y+0.3; pos[2]=player.position.z;
@@ -1028,7 +1096,6 @@ function animate(){
     if(S.mode==='ta'&&rings[S.ringIdx]){
       const r=rings[S.ringIdx];
       const s=1+Math.sin(t*4)*0.07; r.mesh.scale.set(s,s,s);
-      r.mesh.lookAt(player.position);
     }
     if(S.mode==='collect'){
       for(const o of orbs){ if(o.alive){ o.pos.y=o.base+Math.sin(t*2+o.ph)*0.8;
